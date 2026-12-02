@@ -54,6 +54,73 @@ def test_normal_signal_gives_low_risk():
     assert r.json()["clinical_recommendations"] == []
 
 
+def test_analyze_audio_runs_cnn_before_reasoning(monkeypatch):
+    features = {
+        "predicted_class": "anormal",
+        "confidence": 0.87,
+        "probabilities": {"normal": 0.13, "anormal": 0.87},
+    }
+    calls = []
+
+    def fake_predict_audio(filename, audio_bytes):
+        calls.append((filename, audio_bytes))
+        return features
+
+    monkeypatch.setattr(clients, "predict_audio", fake_predict_audio)
+    r = client.post(
+        "/analyze",
+        data={"request_id": "audio-test"},
+        files={"file": ("sample.wav", b"wav-data", "audio/wav")},
+    )
+
+    assert r.status_code == 200
+    assert calls == [("sample.wav", b"wav-data")]
+    assert r.json()["audio_features"] == features
+    assert r.json()["risk_level"] == "high"
+
+
+def test_clients_call_cnn_rag_and_ollama(monkeypatch):
+    monkeypatch.setenv("USE_MOCKS", "false")
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    responses = [
+        {"classe": "normal", "confiance": 0.9},
+        {"hits": [{"source": "ESC", "text": "Suivi clinique.", "score": 0.75}]},
+        {"message": {"content": '{"diagnosis":"ok"}'}},
+    ]
+    requests = []
+
+    class FakeResponse:
+        def __init__(self, body):
+            self.body = body
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.body
+
+    def fake_post(url, **kwargs):
+        requests.append((url, kwargs))
+        return FakeResponse(responses.pop(0))
+
+    monkeypatch.setattr(clients.httpx, "post", fake_post)
+
+    features = clients.predict_audio("sample.wav", b"wav-data")
+    passages = clients.retrieve_guidelines("suivi auscultation")
+    llm_result = clients.call_llm([{"role": "user", "content": "résume"}])
+
+    assert features["probabilities"] == {"normal": 0.9, "anormal": 0.1}
+    assert passages == [{"source": "ESC", "excerpt": "Suivi clinique.", "similarity_score": 0.75}]
+    assert llm_result == '{"diagnosis":"ok"}'
+    assert [url for url, _ in requests] == [
+        "http://audio-engine:8000/predict",
+        "http://rag-engine:8001/search",
+        "http://llm-server:11434/api/chat",
+    ]
+    assert requests[1][1]["json"]["mode"] == "hybrid"
+    assert requests[2][1]["json"]["model"] == "cardio-llm"
+
+
 def test_invalid_request_rejected():
     bad = payload(0.9)
     bad["audio_features"]["confidence"] = 1.7

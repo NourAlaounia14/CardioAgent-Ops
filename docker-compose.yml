@@ -1,4 +1,33 @@
 services:
+  llm-server:
+    image: ollama/ollama:latest
+    container_name: llm-server
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+    ports:
+      - "127.0.0.1:11435:11434"
+    expose:
+      - "11434"
+    volumes:
+      - ollama_data:/root/.ollama
+      - ./LLM-finetuning:/models:ro
+    working_dir: /models
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        ollama serve &
+        until ollama list >/dev/null 2>&1; do sleep 1; done
+        ollama create cardio-llm -f /models/Modelfile
+        wait
+    healthcheck:
+      test: ["CMD", "ollama", "show", "cardio-llm"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
   vector-db:
     image: qdrant/qdrant:latest
     container_name: vector-db
@@ -19,6 +48,27 @@ services:
     volumes:
       - ./audio_engine:/app/audio_engine
     restart: unless-stopped
+
+  agent-orchestrator:
+    build:
+      context: ./agents
+      dockerfile: Dockerfile
+    image: cardioagent-agent-orchestrator:local
+    container_name: agent-orchestrator
+    environment:
+      USE_MOCKS: "false"
+      AUDIO_ENGINE_URL: http://audio-engine:8000
+      RAG_ENGINE_URL: http://rag-engine:8001
+      LLM_SERVER_URL: http://llm-server:11434
+      LLM_MODEL: cardio-llm
+    ports:
+      - "127.0.0.1:8002:8000"
+    depends_on:
+      - audio-engine
+      - rag-engine
+      - llm-server
+    restart: unless-stopped
+
   rag-engine:
     build:
       context: .
@@ -32,3 +82,4 @@ services:
     restart: unless-stopped
 volumes:
   qdrant_data:
+  ollama_data:

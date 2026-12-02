@@ -2,7 +2,7 @@
 Service 5 : api-gateway
 Point d'entrée unique de la plateforme CardioAgent-Ops.
 Reçoit le fichier .wav du client, orchestre les appels vers
-audio-engine (Service 3) puis agent-orchestrator (Service 4),
+agent-orchestrator (Service 4), qui enchaîne CNN, RAG et LLM,
 et renvoie le rapport JSON structuré (AnalysisReport).
 """
 
@@ -16,7 +16,7 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from schemas import AnalysisReport, ErrorResponse
+from schemas import AnalysisReport
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("api-gateway")
@@ -42,7 +42,6 @@ app.add_middleware(
 # Noms de service Docker (docker-network) : utilisés comme hostnames une fois
 # le docker-compose.yml en place. En local (hors Docker), on peut surcharger
 # ces valeurs via des variables d'environnement.
-AUDIO_ENGINE_URL = os.getenv("AUDIO_ENGINE_URL", "http://audio-engine:8000")
 AGENT_ORCHESTRATOR_URL = os.getenv("AGENT_ORCHESTRATOR_URL", "http://agent-orchestrator:8000")
 
 # Pendant que les Services 3 et 4 ne sont pas encore prêts, on peut basculer
@@ -50,9 +49,8 @@ AGENT_ORCHESTRATOR_URL = os.getenv("AGENT_ORCHESTRATOR_URL", "http://agent-orche
 USE_MOCKS = os.getenv("USE_MOCKS", "true").lower() == "true"
 
 ALLOWED_EXTENSIONS = {".wav"}
-MAX_FILE_SIZE_MB = 20
+MAX_FILE_SIZE_MB = 10
 
-HTTP_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
 # L'orchestrateur appelle un LLM 7B (potentiellement sur CPU) : timeout bien plus long.
 ORCHESTRATOR_TIMEOUT = httpx.Timeout(180.0, connect=5.0)
 
@@ -68,7 +66,6 @@ async def health():
 @app.post(
     "/analyze_pcg",
     response_model=AnalysisReport,
-    responses={422: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
 )
 async def analyze_pcg(file: UploadFile = File(...)):
     request_id = str(uuid.uuid4())
@@ -79,11 +76,8 @@ async def analyze_pcg(file: UploadFile = File(...)):
     audio_bytes = await file.read()
     _validate_file_size(audio_bytes)
 
-    # 2. Appel audio-engine (Service 3)
-    audio_features = await _call_audio_engine(request_id, file.filename, audio_bytes)
-
-    # 3. Appel agent-orchestrator (Service 4)
-    report = await _call_agent_orchestrator(request_id, audio_features)
+    # L'agent orchestre le CNN, le RAG et le LLM à partir du fichier audio.
+    report = await _call_agent_orchestrator(request_id, file.filename, audio_bytes)
 
     return report
 
@@ -112,53 +106,14 @@ def _validate_file_size(audio_bytes: bytes) -> None:
 
 # --- Appels aux services internes ---------------------------------------
 
-def _normalize_audio_result(raw: dict) -> dict:
-    """Accepte la réponse d'audio-engine en français (classe/confiance) ou en
-    anglais (predicted_class/confidence) et la ramène au format AudioFeatures.
-    Si 'probabilities' est absent (classification binaire), on le déduit."""
-    predicted = raw.get("predicted_class") or raw.get("classe")
-    confidence = raw.get("confidence", raw.get("confiance"))
-    if predicted is None or confidence is None:
-        raise HTTPException(status_code=502, detail="Réponse audio-engine invalide.")
-    confidence = float(confidence)
-    probs = raw.get("probabilities")
-    if not probs:
-        other = "normal" if predicted == "anormal" else "anormal"
-        probs = {predicted: confidence, other: round(1 - confidence, 4)}
-    return {"predicted_class": predicted, "confidence": confidence, "probabilities": probs}
-
-
-async def _call_audio_engine(request_id: str, filename: str, audio_bytes: bytes) -> dict:
+async def _call_agent_orchestrator(request_id: str, filename: str, audio_bytes: bytes) -> dict:
     if USE_MOCKS:
-        logger.info(f"[{request_id}] MOCK audio-engine")
-        return {
+        logger.info(f"[{request_id}] MOCK agent-orchestrator")
+        audio_features = {
             "predicted_class": "anormal",
             "confidence": 0.87,
             "probabilities": {"normal": 0.13, "anormal": 0.87},
         }
-
-    try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-            response = await client.post(
-                f"{AUDIO_ENGINE_URL}/predict",
-                files={"file": (filename, audio_bytes, "audio/wav")},
-            )
-            response.raise_for_status()
-            return _normalize_audio_result(response.json())
-    except httpx.ConnectError:
-        logger.error(f"[{request_id}] audio-engine injoignable")
-        raise HTTPException(status_code=503, detail="Service audio-engine indisponible.")
-    except httpx.TimeoutException:
-        logger.error(f"[{request_id}] Timeout audio-engine")
-        raise HTTPException(status_code=503, detail="Timeout audio-engine.")
-    except httpx.HTTPStatusError as exc:
-        logger.error(f"[{request_id}] Erreur audio-engine : {exc}")
-        raise HTTPException(status_code=502, detail="Erreur retournée par audio-engine.")
-
-
-async def _call_agent_orchestrator(request_id: str, audio_features: dict) -> dict:
-    if USE_MOCKS:
-        logger.info(f"[{request_id}] MOCK agent-orchestrator")
         return {
             "request_id": request_id,
             "diagnosis": "Souffle cardiaque suspect — orientation cardiologique recommandée.",
@@ -179,8 +134,9 @@ async def _call_agent_orchestrator(request_id: str, audio_features: dict) -> dic
     try:
         async with httpx.AsyncClient(timeout=ORCHESTRATOR_TIMEOUT) as client:
             response = await client.post(
-                f"{AGENT_ORCHESTRATOR_URL}/orchestrate",
-                json={"request_id": request_id, "audio_features": audio_features},
+                f"{AGENT_ORCHESTRATOR_URL}/analyze",
+                data={"request_id": request_id},
+                files={"file": (filename, audio_bytes, "audio/wav")},
             )
             response.raise_for_status()
             return response.json()
