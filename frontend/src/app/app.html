@@ -1,0 +1,196 @@
+<header class="topbar">
+  <a class="brand" href="/" aria-label="CardioAgent, accueil">
+    <span class="brand-mark" aria-hidden="true">C</span>
+    <span>Cardio<span class="brand-light">Agent</span></span>
+  </a>
+  <span class="topbar-note"><span class="status-dot"></span> Aide à l’analyse cardiaque</span>
+</header>
+
+<main class="page">
+  <section class="intro">
+    <p class="eyebrow">CARDIOAGENT · DÉMONSTRATION</p>
+    <h1>Écoutez les signaux.<br /><span>Éclairez l’analyse.</span></h1>
+    <p class="intro-copy">
+      Déposez un enregistrement cardiaque WAV pour obtenir une analyse automatisée
+      accompagnée de recommandations documentaires.
+    </p>
+  </section>
+
+  <section class="workspace" aria-label="Analyse audio cardiaque">
+    <form class="upload-card" (submit)="$event.preventDefault(); analyze()">
+      <div class="section-heading">
+        <span class="step-number">01</span>
+        <div>
+          <h2>Fichier audio</h2>
+          <p>Choisissez un enregistrement au format WAV.</p>
+        </div>
+      </div>
+
+      <label class="prompt-label" for="client-prompt">Question du client <span>(facultatif)</span></label>
+      <textarea
+        id="client-prompt"
+        name="client_prompt"
+        class="prompt-input"
+        [(ngModel)]="clientPrompt"
+        maxlength="400"
+        rows="4"
+        placeholder="Ex. Que suggère ce résultat et quelle suite est recommandée ?"
+      ></textarea>
+      <p class="prompt-counter">{{ clientPrompt.length }}/400 caractères</p>
+
+      <label class="upload-zone" for="audio-file">
+        <span class="upload-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v4A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-4" />
+          </svg>
+        </span>
+        <span class="upload-title">Parcourir les fichiers</span>
+        <span class="upload-hint">WAV uniquement · 10 Mo maximum</span>
+        <input
+          id="audio-file"
+          type="file"
+          accept=".wav,audio/wav"
+          (change)="onFileSelected($event)"
+        />
+      </label>
+
+      @if (selectedFile) {
+        <div class="file-preview">
+          <span class="file-type">WAV</span>
+          <span class="file-details">
+            <strong>{{ selectedFile.name }}</strong>
+            <small>{{ (selectedFile.size / 1024 / 1024).toFixed(2) }} Mo</small>
+          </span>
+          <span class="file-ready" aria-label="Fichier prêt">✓</span>
+        </div>
+      }
+
+      @if (errorMessage) {
+        <p class="error-message" role="alert">{{ errorMessage }}</p>
+      }
+
+      <button class="analyze-button" type="submit" [disabled]="!selectedFile || isSubmitting">
+        @if (isSubmitting) {
+          <span class="spinner" aria-hidden="true"></span>
+          Analyse en cours…
+        } @else {
+          Lancer l’analyse
+          <span aria-hidden="true">→</span>
+        }
+      </button>
+      <p class="privacy-note">Le fichier est envoyé aux services d’analyse de ce projet.</p>
+    </form>
+
+    <aside class="process-card">
+      <p class="eyebrow">LE PARCOURS</p>
+      <h2>Trois étapes,<br />un rapport clair.</h2>
+      <ol class="process-list">
+        <li>
+          <span class="process-icon" aria-hidden="true">〰</span>
+          <span><strong>Analyse du signal</strong><small>Le CNN examine l’enregistrement.</small></span>
+        </li>
+        <li>
+          <span class="process-icon" aria-hidden="true">⌕</span>
+          <span><strong>Recherche documentaire</strong><small>Le RAG retrouve des passages pertinents.</small></span>
+        </li>
+        <li>
+          <span class="process-icon" aria-hidden="true">✳</span>
+          <span><strong>Synthèse assistée</strong><small>Le LLM prépare une réponse structurée.</small></span>
+        </li>
+      </ol>
+      <div class="notice">
+        <strong>À retenir</strong>
+        <p>Cet outil est expérimental et ne remplace pas l’avis d’un professionnel de santé.</p>
+      </div>
+    </aside>
+  </section>
+
+  @if (isSubmitting) {
+    <section class="loading-card" role="status" aria-live="polite">
+      <span class="loading-orbit" aria-hidden="true"></span>
+      <div>
+        <strong>Analyse du fichier en cours</strong>
+        <p>Le CNN, la recherche documentaire et le modèle de langage sont sollicités.</p>
+      </div>
+    </section>
+  }
+
+  @if (report) {
+    <section class="report-card" aria-live="polite">
+      <div class="report-heading">
+        <div>
+          <p class="eyebrow">RÉSULTAT DE L’ANALYSE</p>
+          <h2>Rapport</h2>
+        </div>
+        <span class="risk-badge" [class]="'risk-badge risk-' + report.risk_level">
+          Classement du modèle : {{ riskLabel(report.risk_level) }}
+        </span>
+      </div>
+
+      <div class="report-summary">
+        <div class="metric">
+          <span>Classe audio</span>
+          <strong>{{ report.audio_features.predicted_class }}</strong>
+        </div>
+        <div class="metric">
+          <span>Confiance CNN</span>
+          <strong>{{ report.confidence | percent: '1.0-1' }}</strong>
+        </div>
+        <div class="metric">
+          <span>Extraits trouvés</span>
+          <strong>{{ report.rag_passages.length }}</strong>
+        </div>
+      </div>
+
+      <p class="model-caution" role="note">
+        Les scores et le classement reflètent uniquement le modèle : ils ne sont ni un diagnostic ni des
+        probabilités cliniques calibrées. Un résultat classé « normal » n’exclut pas à lui seul un problème de santé.
+      </p>
+
+      <div class="diagnosis">
+        <h3>Synthèse</h3>
+        <p>{{ report.diagnosis }}</p>
+      </div>
+
+      <div class="recommendations">
+        <h3>Recommandations générales</h3>
+        <ul class="action-list">
+          @for (action of report.recommended_actions; track $index) {
+            <li>{{ action }}</li>
+          }
+        </ul>
+      </div>
+
+      @if (report.rag_passages.length > 0) {
+        <div class="recommendations">
+          <h3>Résultats RAG — passages documentaires</h3>
+          <p class="rag-caution">
+            Ce sont des extraits retrouvés par la recherche documentaire ; ils ne constituent pas des conseils
+            personnalisés et peuvent ne pas s’appliquer à votre situation.
+          </p>
+          @for (recommendation of report.rag_passages; track $index) {
+            <article class="recommendation">
+              <div class="recommendation-meta">
+                <strong>{{ recommendation.source }}</strong>
+                <span>Score {{ recommendation.similarity_score | number: '1.3-3' }}</span>
+              </div>
+              <p>{{ recommendation.excerpt }}</p>
+            </article>
+          }
+        </div>
+      } @else {
+        <p class="empty-recommendations">La recherche RAG n’a retourné aucun passage documentaire.</p>
+      }
+
+      @if (report.audit_notes) {
+        <p class="audit-note">{{ report.audit_notes }}</p>
+      }
+
+      <p class="report-time">Généré le {{ report.timestamp | date: 'medium' }}</p>
+    </section>
+  }
+
+  <footer class="footer">
+    CardioAgent · Outil de recherche et d’aide à la décision, pas un dispositif de diagnostic.
+  </footer>
+</main>

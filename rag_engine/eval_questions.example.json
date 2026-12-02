@@ -1,0 +1,20 @@
+[
+  {
+    "question": "Dans quels cas une ETT est-elle recommandée avant une chirurgie à risque élevé ?",
+    "expected_keywords": ["ETT est recommandée", "souffle cardiaque"],
+    "match": "all",
+    "expected_source": "S127979602300089X.pdf"
+  },
+  {
+    "question": "Que faire avant une chirurgie chez un patient symptomatique avec un rétrécissement aortique serré ?",
+    "expected_keywords": ["patient symptomatique", "chirurgie doit être différée"],
+    "match": "all",
+    "expected_source": "S127979602300089X.pdf"
+  },
+  {
+    "question": "Quels examens complémentaires peuvent être prescrits après l'auscultation cardiaque ?",
+    "expected_keywords": ["examens complémentaires", "échocardiographie", "ECG", "Holter"],
+    "match": "any",
+    "expected_source": "Auscultation-cardiaque-normale-4-4.pdf"
+  }
+]
